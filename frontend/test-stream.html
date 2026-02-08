@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stream Test - AIDebate</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen p-6">
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-2xl font-bold text-gray-800 mb-2">Concentrate stream test</h1>
+        <p class="text-gray-600 mb-6">One streaming call per model. See what we receive vs what we parse.</p>
+
+        <div class="bg-white rounded-lg shadow p-4 mb-6">
+            <label class="block text-sm font-medium text-gray-700 mb-2">Model</label>
+            <select id="model" class="border rounded px-3 py-2 w-full max-w-xs">
+                <option value="mistral-small">mistral-small (CON)</option>
+                <option value="llama-3.1-8b-instruct">llama-3.1-8b-instruct (PRO)</option>
+            </select>
+            <label class="block text-sm font-medium text-gray-700 mt-3 mb-2">Input format</label>
+            <select id="input-format" class="border rounded px-3 py-2 w-full max-w-xs">
+                <option value="string">Plain string (prompt only)</option>
+                <option value="array">Array [{ role, content }]</option>
+            </select>
+            <button id="run" class="mt-4 px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700">
+                Run stream test
+            </button>
+            <span id="status" class="ml-3 text-sm text-gray-500"></span>
+        </div>
+
+        <div id="result" class="space-y-4 hidden">
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Prompt and request</h2>
+                <p class="text-sm text-gray-600 mb-1"><strong>Prompt:</strong></p>
+                <pre id="prompt-sent" class="bg-gray-50 p-2 rounded text-sm mb-2"></pre>
+                <p class="text-sm text-gray-600 mb-1"><strong>Request body (what we send):</strong></p>
+                <pre id="request-sent" class="bg-gray-50 p-2 rounded text-xs overflow-auto max-h-24"></pre>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Result</h2>
+                <div id="summary" class="text-sm space-y-1"></div>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Content we extracted (raw parse)</h2>
+                <pre id="content-raw" class="bg-gray-50 p-3 rounded text-sm overflow-auto max-h-32 whitespace-pre-wrap"></pre>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Content from app client</h2>
+                <pre id="content-client" class="bg-gray-50 p-3 rounded text-sm overflow-auto max-h-32 whitespace-pre-wrap"></pre>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Event types seen</h2>
+                <p id="event-types" class="text-sm font-mono"></p>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">Last events (sample)</h2>
+                <pre id="events-sample" class="bg-gray-50 p-3 rounded text-xs overflow-auto max-h-48"></pre>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <h2 class="font-semibold text-gray-800 mb-2">response.completed → output (structure)</h2>
+                <pre id="completed-output" class="bg-gray-50 p-3 rounded text-xs overflow-auto max-h-64"></pre>
+            </div>
+        </div>
+        <div id="error" class="bg-red-50 border border-red-200 rounded p-4 hidden">
+            <p class="font-medium text-red-800">Error</p>
+            <pre id="error-text" class="text-sm mt-2 overflow-auto"></pre>
+        </div>
+    </div>
+    <script>
+        const API_BASE = window.location.origin;
+        document.getElementById('run').addEventListener('click', async () => {
+            const model = document.getElementById('model').value;
+            const inputFormat = document.getElementById('input-format').value;
+            const status = document.getElementById('status');
+            const result = document.getElementById('result');
+            const error = document.getElementById('error');
+            result.classList.add('hidden');
+            error.classList.add('hidden');
+            status.textContent = 'Running...';
+            try {
+                const r = await fetch(`${API_BASE}/api/debug/test-concentrate-stream?model=${encodeURIComponent(model)}&input_format=${encodeURIComponent(inputFormat)}`);
+                const data = await r.json();
+                status.textContent = r.ok ? 'Done' : 'Failed';
+                if (!r.ok) {
+                    document.getElementById('error-text').textContent = JSON.stringify(data, null, 2);
+                    error.classList.remove('hidden');
+                    return;
+                }
+                document.getElementById('prompt-sent').textContent = data.prompt || '(none)';
+                document.getElementById('request-sent').textContent = data.request_sent
+                    ? JSON.stringify(data.request_sent, null, 2)
+                    : '(not returned)';
+                document.getElementById('summary').innerHTML = [
+                    `<p><strong>Model:</strong> ${data.model}</p>`,
+                    `<p><strong>Events count:</strong> ${data.events_count}</p>`,
+                    `<p><strong>Content length (raw parse):</strong> ${data.content_length_raw}</p>`,
+                    `<p><strong>Content length (client):</strong> ${data.content_length_client}</p>`,
+                ].join('');
+                document.getElementById('content-raw').textContent = data.content_extracted_raw_parse || '(empty)';
+                document.getElementById('content-client').textContent = data.content_extracted_client || '(empty)';
+                document.getElementById('event-types').textContent = (data.event_types_seen || []).join(', ') || '(none)';
+                document.getElementById('events-sample').textContent = JSON.stringify(data.events || [], null, 2);
+                document.getElementById('completed-output').textContent = data.completed_output_sample != null ? data.completed_output_sample : '(no response.completed)';
+                result.classList.remove('hidden');
+            } catch (e) {
+                status.textContent = 'Error';
+                document.getElementById('error-text').textContent = e.message;
+                error.classList.remove('hidden');
+            }
+        });
+    </script>
+</body>
+</html>

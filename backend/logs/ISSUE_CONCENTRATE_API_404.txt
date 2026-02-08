@@ -1,0 +1,62 @@
+================================================================================
+ISSUE LOG: Concentrate API – 404 "Route not found"
+================================================================================
+Date noted: 2026-02-05
+Application: AIDebate backend (Concentrate API client)
+
+--------------------------------------------------------------------------------
+WHAT HAPPENED
+--------------------------------------------------------------------------------
+- The app sends POST requests to the Concentrate API at:
+    {CONCENTRATE_BASE_URL}/v1/chat/completions
+  (e.g. https://api.concentrate.ai/v1/chat/completions)
+
+- The Concentrate API responds with HTTP 404 and body:
+    "Route POST:/v1/chat/completions not found"
+
+- As a result:
+  * DebugLens / Recent API Logs show repeated 404 errors for gpt-4 and
+    claude-3-5-sonnet-20241022.
+  * Debate UI shows "[Error: No response generated]" for PRO and CON.
+  * Judge shows "Unable to parse judge's decision" and odd scoring.
+  * A separate error appeared in the UI: "Object of type datetime is not
+    JSON serializable" (backend bug when building debate result; not the
+    cause of the 404).
+
+--------------------------------------------------------------------------------
+WHY THIS HAPPENS
+--------------------------------------------------------------------------------
+The Concentrate server we are calling does not expose the route
+POST /v1/chat/completions at the base URL we use. Possible reasons:
+
+- Wrong base URL (e.g. API might be at a different host or path).
+- Wrong path (e.g. they might use a different path than /v1/chat/completions).
+- API version or product mismatch (our key might be for another product/version).
+- That endpoint might not be implemented or not publicly exposed yet.
+- Documentation might not match the deployed API.
+
+--------------------------------------------------------------------------------
+CONFIGURATION USED WHEN THE ISSUE OCCURRED
+--------------------------------------------------------------------------------
+(Check backend/logs/concentrate_api_feedback.log for the exact config snapshot
+ and error messages. That log does not contain the API key.)
+
+- concentrate_base_url: from .env (e.g. https://api.concentrate.ai)
+- Models: pro (gpt-4), con (claude-3-5-sonnet-20241022), judge (auto),
+  moderator (gemini-2.0-flash-exp)
+
+--------------------------------------------------------------------------------
+NEXT STEPS / PLANNING TO CHANGE
+--------------------------------------------------------------------------------
+- Confirm with Concentrate documentation or support the correct:
+  * Base URL for chat completions
+  * Path for chat completions (is it /v1/chat/completions or something else?)
+- Ensure the API key has access to chat completions.
+- After getting the correct URL/path, update .env (CONCENTRATE_BASE_URL) and/or
+  the path in the code if needed.
+- Use the feedback log (concentrate_api_feedback.log) when contacting
+  Concentrate: it has config + error details and is safe to share (no API key).
+
+--------------------------------------------------------------------------------
+END OF ISSUE LOG
+================================================================================

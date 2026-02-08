@@ -1,0 +1,321 @@
+================================================================================
+API AND PRODUCT CHANGELOG
+Manual log of issues and code changes related to Concentrate API and their
+product. Review this file to track what happened and what we changed.
+Top priority: keep this updated whenever we face an API/product issue or
+change code that talks to Concentrate.
+================================================================================
+
+--------------------------------------------------------------------------------
+ENTRY 1 – 2026-02-05
+--------------------------------------------------------------------------------
+ISSUE:
+  - App was calling Concentrate at POST /v1/chat/completions (OpenAI-style).
+  - Concentrate API returned 404: "Route POST:/v1/chat/completions not found".
+  - Docs (https://docs.concentrate.ai/api-reference/introduction and
+    https://docs.concentrate.ai/api-reference/endpoint/streaming) show
+    Concentrate uses a different API:
+    * Endpoint: POST https://api.concentrate.ai/v1/responses (not
+      /v1/chat/completions).
+    * Request body: "model", "input" (single string), "stream": true (not
+      "messages" array).
+    * Streaming: SSE events with type "response.output_text.delta" and
+      "delta" for text; "response.completed" for done; "error" /
+      "response.failed" for errors (not OpenAI "choices"[0].delta.content).
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * Switched endpoint from /v1/chat/completions to /v1/responses.
+    * Build "input" string from messages (last user content or concatenate)
+      instead of sending "messages".
+    * Parse Concentrate SSE: response.output_text.delta -> content; 
+      response.completed -> done with usage; error/response.failed -> error.
+    * Left tool_calls out of request for now (Concentrate tool format may
+      differ; can add later per their Tool Calling docs).
+  - list_models: still uses GET /v1/models; will verify against Concentrate
+    "List Models" docs and update if path differs.
+
+REFERENCE:
+  - Concentrate API Introduction: https://docs.concentrate.ai/api-reference/introduction
+  - Create Response: https://docs.concentrate.ai/api-reference/endpoint/create-response
+  - Streaming: https://docs.concentrate.ai/api-reference/endpoint/streaming
+
+--------------------------------------------------------------------------------
+ENTRY 2 – 2026-02-05
+--------------------------------------------------------------------------------
+ISSUE:
+  - Frontend showed "Error: Object of type datetime is not JSON serializable"
+  - debate_complete event includes Debate model with created_at, completed_at,
+    and nested Argument/DebateResult timestamps. json.dumps(event) in stream
+    cannot serialize datetime.
+
+CODE CHANGES:
+  - routes/stream.py:
+    * Added _json_serializer(obj) that returns obj.isoformat() for
+      datetime-like objects.
+    * SSE: json.dumps(event, default=_json_serializer) so debate_complete
+      payload serializes correctly.
+
+--------------------------------------------------------------------------------
+ENTRY 3 – 2026-02-05
+--------------------------------------------------------------------------------
+ISSUE:
+  - Concentrate API returned 400 Bad Request:
+    "body/model Invalid input, body/ Unrecognized key: \"max_tokens\""
+  - We were sending max_tokens in the request body; Concentrate Responses API
+    does not accept that parameter (or uses a different name).
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * Stopped adding max_tokens to the payload. Payload now only includes:
+      model, input, stream, temperature.
+    * Left chat_completion(max_tokens=...) in the signature so callers
+      (debate_engine) need not change; we simply do not forward it to
+      Concentrate.
+
+--------------------------------------------------------------------------------
+ENTRY 4 – 2026-02-05
+--------------------------------------------------------------------------------
+ISSUE:
+  - Concentrate API still returns 400: "body/model Invalid input" for
+    gpt-4 (pro) and claude-3-5-sonnet-20241022 (con). Judge (model: auto)
+    succeeds. Suggests Concentrate expects different model IDs (e.g.
+    provider-prefixed: openai/gpt-4, anthropic/...).
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * Added CONCENTRATE_MODEL_PREFIX map and _model_for_concentrate(model).
+    * When sending request, use model_id = _model_for_concentrate(model)
+      so we send e.g. openai/gpt-4, anthropic/claude-3-5-sonnet-20241022.
+    * "auto" and IDs already containing "/" are passed through unchanged.
+  - If "body/model Invalid input" persists, verify exact model IDs via
+    Concentrate List Models endpoint or docs.
+
+--------------------------------------------------------------------------------
+ENTRY 5 – 2026-02-05 (FIX: Use Concentrate slugs – “some how it is not working”)
+--------------------------------------------------------------------------------
+ISSUE:
+  - Pro/con still returned 400 "body/model Invalid input"; judge (auto) worked.
+  - Fetched GET https://api.concentrate.ai/v1/models/ (no auth). Concentrate
+    does not have "gpt-4" or "claude-3-5-sonnet-20241022". They use slugs like
+    gpt-4o, gpt-4.1, gpt-4o-mini, claude-sonnet-3-7, claude-sonnet-4, etc.
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * Replaced CONCENTRATE_MODEL_PREFIX (openai/...) with CONCENTRATE_MODEL_SLUG.
+    * Map config names to Concentrate slugs: gpt-4 -> gpt-4o,
+      claude-3-5-sonnet-20241022 -> claude-sonnet-3-7. "auto" unchanged.
+    * _model_for_concentrate() now returns slug from map (no provider prefix).
+  - config.py:
+    * Defaults: pro_model="gpt-4o", con_model="claude-sonnet-3-7",
+      moderator_model="gpt-4o-mini" (all valid Concentrate slugs).
+  - If your .env still has pro_model=gpt-4 or con_model=claude-3-5-sonnet-...,
+    either update .env to use slugs (gpt-4o, claude-sonnet-3-7) or rely on
+    the mapping in the client.
+
+--------------------------------------------------------------------------------
+ENTRY 6 – 2026-02-05 (FEEDBACK: Cost / amount discrepancy)
+--------------------------------------------------------------------------------
+OBSERVATION (for Concentrate feedback / our records):
+  - The amount shown in Concentrate Dashboard and the amount in our
+    project (DebugLens) are different.
+  - Our project: we estimate cost internally as
+    (total_tokens / 1000) * 0.01 per request and aggregate in
+    DebugLens (database, /api/debug/summary, /api/debug/cost-breakdown).
+  - Concentrate Dashboard: shows actual usage/billing per API key
+    (e.g. $0.0072 for a judge call, $0.012 usage on a key). This is
+    the source of truth for what we are charged.
+  - So our project’s “total cost” is an approximation and will not
+    match Dashboard. Logging this so we (and Concentrate) are aware:
+    any comparison should use Dashboard as the authoritative amount;
+    our internal number is for relative/trend use only.
+
+--------------------------------------------------------------------------------
+ENTRY 7 – 2026-02-07 (OBSERVATION: Claude running; GPT-4 payment / $5 minimum)
+--------------------------------------------------------------------------------
+OBSERVATION (logged for Concentrate feedback and our records):
+  - Claude (CON side, claude-sonnet-3-7) is running successfully: arguments
+    generate, costs and latencies are logged (e.g. ~$0.005, ~2600ms).
+  - GPT-4 (PRO side, gpt-4o) fails with Concentrate API error:
+    "Payment Required" – "Insufficient funds for request. Current balance:
+    $4.309571859. Minimum balance of $5 required."
+  - Result: PRO shows [Error: No response generated]; CON and judge complete
+    normally; debate declares CON wins with PRO 0/40, CON scored.
+  - We are unsure why a $5 minimum balance is required; logging this for
+    Concentrate product feedback. If the minimum is per-account, user may
+    need to add funds; we also changed default PRO model to a cheaper
+    option (gpt-4o-mini) in case it helps.
+
+CODE CHANGES (after logging above):
+  - config.py: Default pro_model changed from "gpt-4o" to "gpt-4o-mini"
+    so PRO uses a cheaper/smaller model by default. Override in .env with
+    PRO_MODEL=gpt-4o if you have sufficient balance and prefer it.
+  - Moderator: changed from gpt-4o-mini to claude-haiku-3-5 (no OpenAI
+    $5 min balance; cheap/fast Claude). UI model names now loaded from
+    /health and shown in Battle Configuration and debate arena; judge
+    winner line uses same names (PRO/CON model display names).
+
+--------------------------------------------------------------------------------
+ENTRY 8 – 2026-02-07 (Still facing error: no fake judge when no arguments)
+--------------------------------------------------------------------------------
+ISSUE:
+  - Both PRO and CON still show [Error: No response generated]; judge
+    was declaring "PRO WINS!" with fake 28/28 scores and "Unable to
+    parse judge's decision. Both sides presented compelling arguments."
+
+CODE CHANGES:
+  - services/debate_engine.py:
+    * Added NO_RESPONSE_PLACEHOLDER and _has_no_valid_arguments(rounds).
+    * Before calling _judge_debate: if no valid arguments (all content
+      missing or placeholder), skip judge API and set no-contest result:
+      reasoning "No winner — neither side generated arguments. Check
+      your Concentrate API key, balance (e.g. $5 minimum), and
+      DebugLens/Concentrate dashboard for errors."; pro/con scores 0/40;
+      best_argument "N/A — No arguments were generated."
+    * Judge parse fallback: when judge response can't be parsed, return
+      0/0 scores and "Unable to determine winner. The judge's response
+      could not be parsed." instead of fake 28/28 and "PRO WINS!".
+
+--------------------------------------------------------------------------------
+ENTRY 9 – 2026-02-07 (body/model Invalid input – wrong slugs)
+--------------------------------------------------------------------------------
+ISSUE:
+  - Concentrate API returns 400: "body/model Invalid input" when generating
+    PRO/CON arguments. User had PRO=llama-3.1-8b-instruct, CON=mistral-7b-instruct.
+  - Root cause: Concentrate Create Response (POST /v1/responses) accepts only
+    a fixed enum of model slugs. Their docs list exact values; "mistral-7b-instruct"
+    is NOT in that list. Valid Mistral options include mistral-small, mistral-medium,
+    mistral-small-24b (and aliases). Sending any other string causes "body/model
+    Invalid input".
+  - We were passing config values through _model_for_concentrate() but had
+    mistral-7b-instruct in our map as-is (invalid). Same risk for other slugs
+    we guessed (e.g. llama-3.1-70b-instruct, mixtral-8x7b-instruct) that may not
+    be in Concentrate's allowed list.
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * CONCENTRATE_MODEL_SLUG: Map mistral-7b-instruct -> mistral-small (valid).
+      Removed or aligned other entries to slugs from Create Response docs only
+      (llama-3.1-8b-instruct, llama-3.2-3b-instruct, llama-3.2-1b-instruct,
+      mistral-small, mistral-medium, claude-*, gpt-*, etc.). Do not add slugs
+      that are not in https://docs.concentrate.ai/api-reference/endpoint/create-response
+      "model" enum.
+    * On 400 response: when error message contains "body/model", log the exact
+      model_id we sent in the request body (model_sent_to_api) to
+      concentrate_api_feedback.log so we can debug invalid slug issues.
+  - config.py: Default con_model changed from mistral-7b-instruct to
+    mistral-small (valid slug).
+  - .env: CON_MODEL set to mistral-small (user should restart server after
+    changing .env).
+  - frontend: modelDisplayName for mistral-small added so UI shows friendly name.
+
+REFERENCE:
+  - Create Response model enum: https://docs.concentrate.ai/api-reference/endpoint/create-response
+    (Body -> model -> Available options). Use only those slugs.
+
+--------------------------------------------------------------------------------
+ENTRY 10 – 2026-02-08 (Stream: API hit but no content streamed to UI, scores 0)
+--------------------------------------------------------------------------------
+ISSUE:
+  - API calls succeed (DebugLens shows latency/cost for mistral-small,
+    llama-3.1-8b-instruct) but both PRO/CON show "[Error: No response generated]"
+    and scores 0. Concentrate streaming sends multiple event types; we only
+    parsed response.output_text.delta and response.completed's output.
+  - Observed: Llama sends response.output_item.added (tool call, no text);
+    Mistral sends response.created, response.in_progress, response.completed
+    (no deltas). If response.completed's output shape differs or we never
+    get deltas, content_buffer stays empty.
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * response.in_progress: now extract text from response.output (content/
+      parts with type output_text or "text" key) and yield content.
+    * response.content_part.done: handle part.type == "output_text", part.text.
+    * response.completed: extract from output using both item.content and
+      item.parts; accept content parts with type "output_text" or any "text" key.
+    * When response.completed leaves content_buffer empty, log to
+      concentrate_api_feedback.log (response_keys, output_len, sample of output)
+      for debugging.
+  - Run test_concentrate_models.py (non-streaming + streaming) to verify;
+    restart backend and run a debate to confirm UI shows arguments and scores.
+
+REFERENCE:
+  - Concentrate Streaming: https://docs.concentrate.ai/api-reference/endpoint/streaming
+    (response.in_progress, response.output_item.done, response.content_part.done,
+    response.output_text.done, response.completed).
+
+--------------------------------------------------------------------------------
+ENTRY 11 – 2026-02-08 (input_tokens: 0, output: [] – wrong input format)
+--------------------------------------------------------------------------------
+ISSUE:
+  - Stream test showed response.created/in_progress/completed with
+    "input_tokens": 0, "output_tokens": 0, "output": []. No content extracted.
+  - We were sending "input": "user: Reply in one short sentence: What is 2+2?"
+    (string with role prefix). Concentrate Request Parameters doc: input can be
+    "string | array" of message objects; for array format use
+    [{"role": "user", "content": "..."}]. Sending a plain string with "user: "
+    may not be tokenized by some providers (e.g. Mistral), resulting in 0
+    input_tokens and no model output.
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * _messages_to_input() now returns an array of {role, content} for
+      Concentrate (single user message -> [{"role": "user", "content": "..."}],
+      multiple -> list of same). Payload "input" is now this array, not a
+      concatenated string. This matches docs and yields input_tokens > 0.
+    * chat_completion uses input_payload; tokens_prompt derived from
+      sum of content word count when input is list.
+  - routes/debug.py test-concentrate-stream: sends "input": [{"role": "user",
+    "content": STREAM_TEST_PROMPT}]. Response now includes "request_sent" so
+    test UI shows exactly what we send.
+  - frontend/test-stream.html: added "Prompt and request" section showing
+    prompt and full request body (so user can see "where is the prompt and
+    what are we sending").
+  - test_concentrate_models.py: non-streaming and streaming tests now use
+    input array format.
+
+REFERENCE:
+  - Request Parameters: https://docs.concentrate.ai/api-reference/endpoint/request-parameters
+    (input: string | array of message objects).
+
+--------------------------------------------------------------------------------
+ENTRY 12 – 2026-02-08 (ANALYSIS: Simple send/receive still not working)
+--------------------------------------------------------------------------------
+ISSUE (summary of what we tried):
+  - Concentrate API returns 200 with events (response.created, in_progress,
+    completed) but usage shows input_tokens: 0, output_tokens: 0, output: [].
+  - We tried: (1) input as string "user: ..."; (2) input as array
+    [{"role":"user","content":"..."}]; (3) input as plain string (no prefix);
+    (4) parsing all event types (delta, done, output_item.done, content_part.done,
+    in_progress, completed). Result: still 0 tokens, empty output.
+  - Conclusion: Either (a) Concentrate/Mistral is not processing our request
+    (provider bug or account/config), or (b) we are still sending something
+    wrong that causes them to accept but not execute. No content events
+    (response.output_text.delta etc.) are ever received.
+
+NEXT STEPS (for us / Concentrate):
+  - Use minimal raw test: one non-streaming POST, return full request + full
+    response (see /raw-test UI and GET /api/debug/concentrate-raw). If
+    non-streaming also returns empty, issue is upstream (Concentrate or key).
+  - Consider contacting Concentrate support with: request body we send, response
+    we get (200, usage 0/0, output []), and ask why input is not tokenized.
+
+--------------------------------------------------------------------------------
+ENTRY 13 – 2026-02-08 (FIX: Use non-streaming – raw-test showed it works)
+--------------------------------------------------------------------------------
+OBSERVATION:
+  - Raw send/receive (/raw-test, GET /api/debug/concentrate-raw) with
+    stream: false and input: "What is 2+2?" returns 200 with real content:
+    output[0].content[] has type "output_text", text "The sum of 2 + 2 is 4.",
+    usage input_tokens: 10, output_tokens: 13. So non-streaming works.
+
+CODE CHANGES:
+  - services/concentrate_client.py:
+    * When use_non_streaming is True (default): send stream: false to
+      Concentrate, read full JSON response, parse output[].content[] for
+      type "output_text" and concatenate text. Yield one "content" chunk
+      and one "done" chunk so the debate engine gets content without change.
+    * Streaming path (use_non_streaming False) left in place for future
+      when/if Concentrate streaming returns content for these models.
+
+--------------------------------------------------------------------------------
