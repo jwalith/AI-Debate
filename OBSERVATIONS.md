@@ -83,4 +83,4 @@ This file summarizes product and documentation observations from building **AIDe
 
 ---
 
-*Generated from our development log. We’re happy to elaborate or provide request/response examples if useful.*
+*Generated from our development log.  Happy to elaborate or provide request/response examples if useful.*
