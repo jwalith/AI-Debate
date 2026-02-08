@@ -1,8 +1,8 @@
 # AIDebate
 
-**Watch AI models battle it out.** Pick a topic, choose PRO and CON models (via [Concentrate AI](https://concentrate.ai)), and stream a multi-round debate with an AI judge and scores.
+**Watch AI models battle it out.** Pick a topic, choose PRO and CON models, and stream a multi-round debate with an AI judge and scores.
 
-Built for the Concentrate AI “build something” interview step. The app uses the **Concentrate API** as the only LLM backend: PRO, CON, judge, and moderator are all Concentrate models (configurable in `.env`).
+The app uses the **Concentrate API** as the only LLM backend: PRO, CON, judge, and moderator are all Concentrate models (configurable in `.env`).
 
 ---
 
@@ -57,20 +57,10 @@ More detail (env vars, endpoints, testing): see [backend/README_BACKEND.md](back
 
 ---
 
-## Suggestions for Concentrate API / app
-
-We wrote product and documentation feedback in **[OBSERVATIONS.md](OBSERVATIONS.md)**. It covers: API shape vs OpenAI, model slugs and docs, unsupported params, input format, streaming vs non-streaming, billing/minimum balance, cost visibility, and error messages. We hope it’s useful for improving docs and the product.
-
----
-
 ## Tech stack
 
 - **Backend:** Python 3.11+, FastAPI, httpx, SQLite (DebugLens), Pydantic.
 - **Frontend:** Vanilla HTML/CSS/JS, Tailwind CSS, Syne + DM Sans, SSE for the debate stream.
 - **API:** [Concentrate AI](https://docs.concentrate.ai) (`POST /v1/responses`).
 
----
 
-## License
-
-See [backend/.agents/skills/frontend-design/LICENSE.txt](backend/.agents/skills/frontend-design/LICENSE.txt) for the frontend-design skill; the rest of the project is provided as-is for the Concentrate assignment.
